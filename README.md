@@ -36,6 +36,72 @@ Two observations make the design small:
 
 Modules: `:core` (pure Kotlin/JVM: SOCKS5 server, ClientHello parser, certificate factory, `TlsProbe`, scheduler, verdicts, redaction, reports; unit-testable without a device), `:app` (VpnService, JNI glue, Room, Compose UI), `:testbed` (ground-truth app).
 
+### A normal handshake vs. a probed one
+
+A normal TLS 1.3 connection: the app talks to the real server, checks its certificate during the handshake, and then sends its request.
+
+```mermaid
+sequenceDiagram
+    participant App as App
+    participant Srv as Real server
+    App->>Srv: TCP SYN
+    Srv-->>App: SYN-ACK
+    App->>Srv: ACK
+    App->>Srv: ClientHello (SNI, ALPN, key share)
+    Srv-->>App: ServerHello
+    Srv-->>App: {EncryptedExtensions, Certificate, CertificateVerify, Finished}
+    Note over App: TrustManager checks the chain and host name
+    App->>Srv: {Finished}
+    Note over App: OkHttp checks the host name and pins again
+    App->>Srv: [HTTP request]
+    Srv-->>App: [HTTP response]
+```
+
+The first connections to a host while a session runs: the real server is never contacted. hev's TCP stack accepts the connection on the phone, and `ProbeEngine` answers the handshake itself with a certificate made on the spot for the SNI name. Whether the app accepted it is decided by what it does next. Bytes between the app and the engine pass through hev and SOCKS5; the arrows skip that hop.
+
+```mermaid
+sequenceDiagram
+    participant App as App under test
+    participant Hev as tun + hev (lwIP)
+    participant Eng as ProbeEngine
+    participant Srv as Real server
+    App->>Hev: TCP SYN
+    Hev-->>App: SYN-ACK, answered on the phone
+    App->>Hev: ACK
+    Hev->>Eng: SOCKS5 (username/password), CONNECT ip:443
+    App->>Eng: ClientHello (SNI = example.net)
+    Note over Eng: Buffer the hello and read the SNI<br/>Scheduler picks the case (T2 first)<br/>Make a bad certificate for that name
+    Eng-->>App: ServerHello, {Certificate = bad}, {CertificateVerify}, {Finished}
+    Note over Eng: flightSent: the app now has our certificate<br/>A close before this point is ERROR, never PASS
+    alt Validates the chain
+        App->>Eng: alert or close
+        Note over Eng: REJECTED during the handshake
+    else Post-handshake check, such as pinning
+        App->>Eng: {Finished}
+        App->>Eng: close without sending data
+        Note over Eng: REJECTED, closed after the handshake
+    else Accepts the certificate
+        App->>Eng: {Finished}
+        App->>Eng: [first HTTP request]
+        Note over Eng: Decrypted with our own key<br/>ACCEPTED, the request is masked and kept as evidence
+        Eng-->>App: close, no response
+    end
+    Note over Srv: Not contacted while probing
+```
+
+Once a host's cases are done, its connections are forwarded: the engine connects to the real server itself (its sockets are outside the VPN), replays the buffered ClientHello, and pipes both ways. TLS is then end to end between the app and the server, and TrustProbe sees only ciphertext.
+
+```mermaid
+sequenceDiagram
+    participant App as App under test
+    participant Eng as ProbeEngine
+    participant Srv as Real server
+    App->>Eng: ClientHello (host already tested)
+    Eng->>Srv: Open TCP, replay the buffered ClientHello
+    Srv-->>App: ServerHello, {Certificate = real}, ... relayed
+    Note over App,Srv: Bytes piped both ways untouched, TLS end to end
+```
+
 ## Design decisions
 
 - **No mitmproxy, no Python layer.** Deciding "did the client validate?" only needs the server side of one handshake. Dropping a decrypting proxy removes an interpreter, a large dependency tree and a lot of moving parts; the native code in the APK is about 350 KB per ABI (hev) and there is no Python runtime.
