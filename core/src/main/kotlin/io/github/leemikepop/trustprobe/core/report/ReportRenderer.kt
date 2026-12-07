@@ -1,7 +1,6 @@
 package io.github.leemikepop.trustprobe.core.report
 
 import io.github.leemikepop.trustprobe.core.EngineEvent
-import io.github.leemikepop.trustprobe.core.ForwardReason
 import io.github.leemikepop.trustprobe.core.evidence.RequestEvidence
 import io.github.leemikepop.trustprobe.core.probe.HostVerdict
 import io.github.leemikepop.trustprobe.core.probe.OutcomeKind
@@ -40,15 +39,18 @@ object ReportRenderer {
                     "${h.casesRun.joinToString(", ") { it.name }} | $notes |",
             )
         }
-        val withVerdict = r.hosts.map { it.host }.toSet()
-        val notTls = r.events.filter {
-            it is EngineEvent.Forwarded && (it.reason == ForwardReason.NOT_TLS || it.reason == ForwardReason.NON_TLS_PORT)
-        }.map { it.host }.filter { it !in withVerdict }.distinct().size
-        val quic = r.events.filterIsInstance<EngineEvent.QuicDropped>()
-            .map { it.host }.filter { it !in withVerdict }.distinct().size
-        if (notTls > 0 || quic > 0) {
+        val notTested = NotTested.of(r)
+        if (r.hosts.isEmpty() && notTested.notTls.isNotEmpty()) {
             appendLine()
-            appendLine("Not tested: $notTls non-TLS connections, $quic QUIC flows dropped")
+            appendLine(ONLY_NON_TLS_NOTE)
+        }
+        if (!notTested.isEmpty) {
+            appendLine()
+            appendLine("## Not tested")
+            appendLine()
+            listLine("Not TLS on a TLS port", notTested.notTls)
+            listLine("Other ports, forwarded untested", notTested.otherPorts)
+            listLine("QUIC dropped", notTested.quic)
         }
         val evidence = r.hosts.filter { it.verdict == Verdict.VULNERABLE }
             .mapNotNull { h -> evidenceOf(r, h)?.let { h to it } }
@@ -73,6 +75,13 @@ object ReportRenderer {
         }
     }
 
+    private fun StringBuilder.listLine(label: String, hosts: List<String>) {
+        if (hosts.isEmpty()) return
+        val shown = hosts.take(MAX_LISTED).joinToString(", ") { md(it) }
+        val more = if (hosts.size > MAX_LISTED) ", and ${hosts.size - MAX_LISTED} more" else ""
+        appendLine("- $label (${hosts.size}): $shown$more")
+    }
+
     /** [Report.events] is already sorted by time, so the first match is the earliest. */
     private fun evidenceOf(r: Report, h: HostVerdict): RequestEvidence? = r.events
         .filterIsInstance<EngineEvent.Probed>()
@@ -82,6 +91,13 @@ object ReportRenderer {
     private fun iso(ms: Long) = Instant.ofEpochMilli(ms).toString().let {
         if (it.length > 20 && it.endsWith("Z") && it.contains('.')) it.substringBefore('.') + "Z" else it
     }
+
+    /** Shown when no host could be tested because the app's traffic on the TLS port was not TLS. */
+    const val ONLY_NON_TLS_NOTE =
+        "No TLS connections to test: this app's traffic on the TLS port was not TLS (for example its own encrypted protocol), " +
+            "so there was no certificate to judge."
+
+    private const val MAX_LISTED = 20
 
     private const val CLOSED_AFTER_HANDSHAKE_NOTE =
         "handshake completed, then closed without sending data (post-handshake check such as pinning, or an idle close)"

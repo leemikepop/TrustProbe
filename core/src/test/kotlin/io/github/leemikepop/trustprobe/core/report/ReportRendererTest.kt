@@ -48,7 +48,9 @@ class ReportRendererTest {
         assertEquals(Verdict.PASS, report.hosts.single { it.host == "api.example.com" }.verdict)
         assertEquals(2, report.hosts.size)
         assertEquals(Verdict.PASS, report.appVerdict)
-        assertTrue(ReportRenderer.markdown(report).contains("Not tested: 1 non-TLS connections, 1 QUIC flows dropped"))
+        val md = ReportRenderer.markdown(report)
+        assertTrue(md.contains("- Not TLS on a TLS port (1): plain.example.com"))
+        assertTrue(md.contains("- QUIC dropped (1): quic.example.com"))
     }
 
     @Test
@@ -239,7 +241,71 @@ class ReportRendererTest {
                 ),
             ),
         )
-        assertTrue(md.contains("Not tested: 2 non-TLS connections, 2 QUIC flows dropped"))
+        assertTrue(md.contains("## Not tested"))
+        assertTrue(md.contains("- Not TLS on a TLS port (1): x.com"))
+        assertTrue(md.contains("- Other ports, forwarded untested (1): y.com"))
+        assertTrue(md.contains("- QUIC dropped (2): x.com, q.com"))
+    }
+
+    @Test
+    fun notTestedGroupsDestinationsByReasonInTimeOrder() {
+        val report = build(
+            listOf(
+                EngineEvent.Forwarded("149.154.167.222:443", 1, ForwardReason.NOT_TLS),
+                EngineEvent.Forwarded("192.168.1.1:853", 2, ForwardReason.NON_TLS_PORT),
+                EngineEvent.Forwarded("91.108.56.195:443", 3, ForwardReason.NOT_TLS),
+                EngineEvent.Forwarded("149.154.167.222:443", 4, ForwardReason.NOT_TLS),
+                EngineEvent.Forwarded("10.0.0.1:443", 5, ForwardReason.NO_SNI),
+                EngineEvent.Forwarded("done.example.com", 6, ForwardReason.HOST_DONE),
+                EngineEvent.QuicDropped("142.250.1.1:443", 7),
+            ),
+        )
+        assertEquals(
+            NotTested(
+                notTls = listOf("149.154.167.222:443", "91.108.56.195:443"),
+                otherPorts = listOf("192.168.1.1:853"),
+                quic = listOf("142.250.1.1:443"),
+            ),
+            NotTested.of(report),
+        )
+    }
+
+    @Test
+    fun reportWithOnlyNonTlsTrafficSaysWhyItIsEmpty() {
+        val md = ReportRenderer.markdown(
+            build(
+                listOf(
+                    EngineEvent.Forwarded("149.154.167.222:443", 1, ForwardReason.NOT_TLS),
+                    EngineEvent.Forwarded("192.168.1.1:853", 2, ForwardReason.NON_TLS_PORT),
+                ),
+            ),
+        )
+        assertTrue(md.contains(ReportRenderer.ONLY_NON_TLS_NOTE))
+        assertTrue(md.contains("- Not TLS on a TLS port (1): 149.154.167.222:443"))
+    }
+
+    @Test
+    fun noOnlyNonTlsNoteWhenAHostWasTested() {
+        val md = ReportRenderer.markdown(
+            build(
+                listOf(
+                    EngineEvent.Forwarded("149.154.167.222:443", 1, ForwardReason.NOT_TLS),
+                    probed("api.example.com", 2, ProbeCase.T2_UNTRUSTED_CA, OutcomeKind.REJECTED),
+                ),
+            ),
+        )
+        assertFalse(md.contains(ReportRenderer.ONLY_NON_TLS_NOTE))
+    }
+
+    @Test
+    fun longNotTestedListsAreCappedAndEscaped() {
+        val events = (1..25).map { EngineEvent.Forwarded("10.0.0.$it:443", it.toLong(), ForwardReason.NOT_TLS) } +
+            EngineEvent.QuicDropped("evil|host", 30)
+        val md = ReportRenderer.markdown(build(events))
+        assertTrue(md.contains("- Not TLS on a TLS port (25): 10.0.0.1:443, "))
+        assertTrue(md.contains("10.0.0.20:443, and 5 more"))
+        assertFalse(md.contains("10.0.0.21:443"))
+        assertTrue(md.contains("evil\\|host"))
     }
 
     @Test

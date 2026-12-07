@@ -41,6 +41,7 @@ import io.github.leemikepop.trustprobe.core.probe.HostVerdict
 import io.github.leemikepop.trustprobe.core.probe.OutcomeKind
 import io.github.leemikepop.trustprobe.core.probe.ProbeCase
 import io.github.leemikepop.trustprobe.core.probe.Verdict
+import io.github.leemikepop.trustprobe.core.report.NotTested
 import io.github.leemikepop.trustprobe.core.report.Report
 import io.github.leemikepop.trustprobe.core.report.ReportRenderer
 import kotlinx.coroutines.Dispatchers
@@ -111,9 +112,15 @@ fun ReportScreen(vm: TrustProbeViewModel) {
                     }
                 }
             }
-            item { Text(stringResource(R.string.report_hosts), style = MaterialTheme.typography.titleMedium) }
+            if (report.hosts.isNotEmpty()) {
+                item { Text(stringResource(R.string.report_hosts), style = MaterialTheme.typography.titleMedium) }
+            }
             items(report.hosts, key = { it.host }) { host ->
                 HostCard(host, report, vm, shown.revealed)
+            }
+            val notTested = NotTested.of(report)
+            if (!notTested.isEmpty) {
+                item { NotTestedCard(notTested) }
             }
         }
     }
@@ -133,6 +140,9 @@ private fun Banner(report: Report) {
             Text(stringResource(label), style = MaterialTheme.typography.headlineMedium)
             report.appReason?.let { Text(it.name, style = MaterialTheme.typography.titleSmall) }
             Text(stringResource(R.string.report_summary, vulnerable, report.hosts.size, inconclusive))
+            if (report.hosts.isEmpty() && NotTested.of(report).notTls.isNotEmpty()) {
+                Text(stringResource(R.string.report_only_non_tls), style = MaterialTheme.typography.bodyMedium)
+            }
             Text(report.packageName, style = MaterialTheme.typography.bodySmall)
         }
     }
@@ -178,6 +188,28 @@ private fun HostCard(host: HostVerdict, report: Report, vm: TrustProbeViewModel,
                 }
             }
         }
+    }
+}
+
+/** Destinations seen but not tested, grouped by why, so a report with no hosts is not blank. */
+@Composable
+private fun NotTestedCard(notTested: NotTested) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(stringResource(R.string.report_not_tested), style = MaterialTheme.typography.titleSmall)
+            NotTestedGroup(R.string.report_not_tested_not_tls, notTested.notTls)
+            NotTestedGroup(R.string.report_not_tested_other_ports, notTested.otherPorts)
+            NotTestedGroup(R.string.report_not_tested_quic, notTested.quic)
+        }
+    }
+}
+
+@Composable
+private fun NotTestedGroup(label: Int, hosts: List<String>) {
+    if (hosts.isEmpty()) return
+    Text(stringResource(label, hosts.size), style = MaterialTheme.typography.labelLarge)
+    SelectionContainer {
+        Text(hosts.joinToString("\n"), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
     }
 }
 

@@ -37,6 +37,11 @@
     <string name="report_hide_full">Hide full content</string>
     <string name="report_full_warning">Shown on this screen only. It is never saved or exported.</string>
     <string name="report_full_missing">No content was captured.</string>
+    <string name="report_only_non_tls">No TLS connections to test: this app\'s traffic on port 443 was not TLS (for example its own encrypted protocol), so there was no certificate to judge.</string>
+    <string name="report_not_tested">Not tested</string>
+    <string name="report_not_tested_not_tls">Not TLS on port 443 (%1$d), forwarded</string>
+    <string name="report_not_tested_other_ports">Other ports (%1$d), forwarded</string>
+    <string name="report_not_tested_quic">QUIC dropped (%1$d), app falls back to TCP</string>
     <string name="report_export_md">Export Markdown</string>
     <string name="report_export_json">Export JSON</string>
     <string name="report_exported">Saved</string>
